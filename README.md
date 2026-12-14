@@ -24,6 +24,7 @@ We recommend you to create a branch before starting using Bob with this reposito
 ### 🛰️ Modernization
 
 * [Modernize EJBs To Quarkus](modernize-ejb-to-quarkus): A demo to show how to modernize an application developed with EJBs to Quarkus.
+* [Modernize COBOL on IBM Z](cobol-modernization-ibm-z): A demo to show how to find a defect in a COBOL application, assess its impact, and make a safe change with IBM Bob Premium Package for Z.
 
 ### 🤝 Knowledge Transfer
 

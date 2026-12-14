@@ -1,0 +1,3030 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ============================================================
+     WTX TRANSFORMATION MAP
+     Map Name   : CANONICAL_TO_SWIFT_MT103_HK
+     Source     : ACME Canonical v4.2
+     Target     : SWIFT MT103 (HK Outbound)
+     Version    : 12.0.0
+     Description: Canonical to HK SWIFT MT103 outbound
+     Author     : ACME Global Payments SMIS Team
+     Modified   : 14 November 2023
+     ============================================================ -->
+<Maps xmlns="urn:ibm:wmb:map"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="urn:ibm:wmb:map WTXMap.xsd"
+      name="CANONICAL_TO_SWIFT_MT103_HK" version="12.0.0">
+  <TypeTree name="SOURCE" base="MRM">
+    <Group name="Body" description="Source fields for ACME Canonical v4.2">
+    <Field name="F20" type="AN" minLength="1" maxLength="16" mandatory="true" description="Transaction Reference Number" />
+    <Field name="F23B" type="AN" minLength="4" maxLength="4" mandatory="true" description="Bank Operation Code" />
+    <Field name="F32A" type="AN" minLength="15" maxLength="24" mandatory="true" description="Value Date / Currency / Interbank Settled Amount" />
+    <Field name="F33B" type="AN" minLength="8" maxLength="18" mandatory="false" description="Currency / Instructed Amount" />
+    <Field name="F36" type="AN" minLength="8" maxLength="14" mandatory="false" description="Exchange Rate" />
+    <Field name="F50K" type="AN" minLength="1" maxLength="140" mandatory="false" description="Ordering Customer - Account/Name/Address" />
+    <Field name="F50F" type="AN" minLength="1" maxLength="140" mandatory="false" description="Ordering Customer - Party Identifier" />
+    <Field name="F52A" type="AN" minLength="1" maxLength="35" mandatory="false" description="Ordering Institution - BIC" />
+    <Field name="F52D" type="AN" minLength="1" maxLength="140" mandatory="false" description="Ordering Institution - Name/Address" />
+    <Field name="F53A" type="AN" minLength="1" maxLength="35" mandatory="false" description="Sender Correspondent - BIC" />
+    </Group>
+  </TypeTree>
+  <TypeTree name="CANONICAL" base="MRM">
+    <Group name="AllFields" description="Canonical payment fields">
+    <Field name="PMT-MSG-ID" type="String" minLength="35" maxLength="35" mandatory="true" description="" />
+    <Field name="PMT-MSG-TYPE" type="String" minLength="12" maxLength="12" mandatory="true" description="" />
+    <Field name="PMT-CREATION-DATE" type="String" minLength="10" maxLength="10" mandatory="true" description="" />
+    <Field name="PMT-CREATION-TIME" type="String" minLength="8" maxLength="8" mandatory="true" description="" />
+    <Field name="PMT-PRIORITY" type="String" minLength="4" maxLength="4" mandatory="true" description="" />
+    <Field name="PMT-STATUS" type="String" minLength="4" maxLength="4" mandatory="true" description="" />
+    <Field name="PMT-FRAUD-FLAG" type="String" minLength="1" maxLength="1" mandatory="true" description="" />
+    <Field name="PMT-COMPLIANCE-HOLD" type="String" minLength="1" maxLength="1" mandatory="true" description="" />
+    <Field name="PMT-DBT-NAME" type="String" minLength="70" maxLength="70" mandatory="true" description="" />
+    <Field name="PMT-DBT-ACCT-IBAN" type="String" minLength="34" maxLength="34" mandatory="true" description="" />
+    <Field name="PMT-DBT-BIC" type="String" minLength="11" maxLength="11" mandatory="true" description="" />
+    <Field name="PMT-DBT-COUNTRY" type="String" minLength="2" maxLength="2" mandatory="true" description="" />
+    <Field name="PMT-DBT-ADDR-LINE-1" type="String" minLength="70" maxLength="70" mandatory="true" description="" />
+    <Field name="PMT-DBT-ADDR-LINE-2" type="String" minLength="70" maxLength="70" mandatory="true" description="" />
+    <Field name="PMT-CDT-NAME" type="String" minLength="70" maxLength="70" mandatory="true" description="" />
+    <Field name="PMT-CDT-ACCT-IBAN" type="String" minLength="34" maxLength="34" mandatory="true" description="" />
+    <Field name="PMT-CDT-BIC" type="String" minLength="11" maxLength="11" mandatory="true" description="" />
+    <Field name="PMT-CDT-COUNTRY" type="String" minLength="2" maxLength="2" mandatory="true" description="" />
+    <Field name="PMT-CDT-ADDR-LINE-1" type="String" minLength="70" maxLength="70" mandatory="true" description="" />
+    <Field name="PMT-CDT-ADDR-LINE-2" type="String" minLength="70" maxLength="70" mandatory="true" description="" />
+    </Group>
+  </TypeTree>
+  <ValidationRuleSet name="HK-MT103-RULES">
+    <ValidationRule field="F32A/Currency" type="AllowedValues" value="GBP,EUR,USD" errorCode="VUK001" />
+    <ValidationRule field="F71A" type="AllowedValues" value="SHA,OUR,BEN" errorCode="VUK002" />
+    <ValidationRule field="F59/Name" type="Mandatory" value="true" errorCode="VUK003" />
+    <ValidationRule field="F59/Account" type="Mandatory" value="true" errorCode="VUK004" />
+    <ValidationRule field="F20" type="NoSlashAtStart" value="true" errorCode="VUK005" />
+    <ValidationRule field="F20" type="NoSlashAtEnd" value="true" errorCode="VUK006" />
+  </ValidationRuleSet>
+  <FunctionalMap name="CANONICAL_TO_SWIFT_MT103_HK_MAP" sourceType="SOURCE" targetType="CANONICAL">
+    <MapRule source="CANONICAL/PMT-MSG-ID" target="SWIFT-MT103/F20" function="DirectMap" />
+    <MapRule source="CONSTANT('HK')" target="SWIFT-MT103/F77B" function="CountryCode" />
+  </FunctionalMap>
+  <!-- Extended rule block 0000 for HK MT103 -->
+  <ProcessingRule id="SMAP-0000-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0000-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-COMPLIANCE-HOLD</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0001 for HK MT103 -->
+  <ProcessingRule id="SMAP-0001-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0001-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0002 for HK MT103 -->
+  <ProcessingRule id="SMAP-0002-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0002-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0003 for HK MT103 -->
+  <ProcessingRule id="SMAP-0003-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0003-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0004 for HK MT103 -->
+  <ProcessingRule id="SMAP-0004-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0004-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0005 for HK MT103 -->
+  <ProcessingRule id="SMAP-0005-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0005-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0006 for HK MT103 -->
+  <ProcessingRule id="SMAP-0006-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-COMPLIANCE-HOLD</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0006-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0007 for HK MT103 -->
+  <ProcessingRule id="SMAP-0007-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0007-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0008 for HK MT103 -->
+  <ProcessingRule id="SMAP-0008-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0008-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0009 for HK MT103 -->
+  <ProcessingRule id="SMAP-0009-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0009-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0010 for HK MT103 -->
+  <ProcessingRule id="SMAP-0010-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0010-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0011 for HK MT103 -->
+  <ProcessingRule id="SMAP-0011-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0011-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0012 for HK MT103 -->
+  <ProcessingRule id="SMAP-0012-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0012-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0013 for HK MT103 -->
+  <ProcessingRule id="SMAP-0013-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-COMPLIANCE-HOLD</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0013-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0014 for HK MT103 -->
+  <ProcessingRule id="SMAP-0014-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0014-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0015 for HK MT103 -->
+  <ProcessingRule id="SMAP-0015-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0015-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0016 for HK MT103 -->
+  <ProcessingRule id="SMAP-0016-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0016-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0017 for HK MT103 -->
+  <ProcessingRule id="SMAP-0017-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0017-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0018 for HK MT103 -->
+  <ProcessingRule id="SMAP-0018-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-COMPLIANCE-HOLD</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0018-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0019 for HK MT103 -->
+  <ProcessingRule id="SMAP-0019-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0019-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0020 for HK MT103 -->
+  <ProcessingRule id="SMAP-0020-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0020-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0021 for HK MT103 -->
+  <ProcessingRule id="SMAP-0021-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0021-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0022 for HK MT103 -->
+  <ProcessingRule id="SMAP-0022-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0022-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0023 for HK MT103 -->
+  <ProcessingRule id="SMAP-0023-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0023-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0024 for HK MT103 -->
+  <ProcessingRule id="SMAP-0024-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0024-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0025 for HK MT103 -->
+  <ProcessingRule id="SMAP-0025-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0025-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DISPD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0026 for HK MT103 -->
+  <ProcessingRule id="SMAP-0026-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0026-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0027 for HK MT103 -->
+  <ProcessingRule id="SMAP-0027-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0027-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0028 for HK MT103 -->
+  <ProcessingRule id="SMAP-0028-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SANCTIONS-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0028-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0029 for HK MT103 -->
+  <ProcessingRule id="SMAP-0029-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALDTD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0029-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0030 for HK MT103 -->
+  <ProcessingRule id="SMAP-0030-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0030-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0031 for HK MT103 -->
+  <ProcessingRule id="SMAP-0031-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-COMPLIANCE-HOLD</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0031-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0032 for HK MT103 -->
+  <ProcessingRule id="SMAP-0032-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0032-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0033 for HK MT103 -->
+  <ProcessingRule id="SMAP-0033-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0033-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0034 for HK MT103 -->
+  <ProcessingRule id="SMAP-0034-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-AMT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DEST-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-OUTBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STTLM-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-VALUE-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0034-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0035 for HK MT103 -->
+  <ProcessingRule id="SMAP-0035-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CHGS-BEARER</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-STATUS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INSTD-CCY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-RCVD-TS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0035-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0036 for HK MT103 -->
+  <ProcessingRule id="SMAP-0036-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PRIORITY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-WATCHLIST-HIT</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CTRY-RISK</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-MSG-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0036-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-1</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0037 for HK MT103 -->
+  <ProcessingRule id="SMAP-0037-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AUTHORISER-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REGUL-REPORTING</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FRAUD-FLAG</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DBT-NAME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ADDR-LINE-2</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-BIC</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-COUNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0037-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CLEARING-SYS</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <!-- Extended rule block 0038 for HK MT103 -->
+  <ProcessingRule id="SMAP-0038-000" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field0</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-COMPLIANCE-HOLD</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-001" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field1</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-DATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-002" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field2</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FX-RATE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-003" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field3</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-004" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field4</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-INBOUND-MAP</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-005" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field5</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CREATION-TIME</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-006" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field6</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-SOURCE-CNTRY</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-007" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field7</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-008" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field8</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-REMITTANCE-INFO</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-009" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field9</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-CDT-ACCT-IBAN</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-010" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field10</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-PAYMENT-TYPE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-011" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field11</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-FORMAT-CODE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-012" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field12</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-AML-SCORE</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-013" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field13</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-DUAL-AUTH-REQ</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+  <ProcessingRule id="SMAP-0038-014" phase="Transformation" active="true">
+    <SourceExpression>SOURCE/Field14</SourceExpression>
+    <TargetExpression>CANONICAL/PMT-END-TO-END-ID</TargetExpression>
+    <Function>DirectMap</Function>
+  </ProcessingRule>
+</Maps>

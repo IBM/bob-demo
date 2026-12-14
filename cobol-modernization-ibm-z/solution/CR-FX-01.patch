@@ -1,0 +1,117 @@
+diff -ruN a/src/cobol/copybooks/FXRATES.cpy b/src/cobol/copybooks/FXRATES.cpy
+--- a/src/cobol/copybooks/FXRATES.cpy	2026-11-30 17:28:14.355915362 +0000
++++ b/src/cobol/copybooks/FXRATES.cpy	2026-11-30 17:28:14.363509507 +0000
+@@ -4,7 +4,7 @@
+       * IBM Enterprise COBOL for z/OS 6.4                             *
+       *                                                               *
+       * WS-FX-RATE-RESPONSE populated by PMTFX.cbl — called          *
+-      * dynamically from NET750 paragraph 4200 via WS-MAP-PROGRAM     *
++      * dynamically from NET750 paragraph 4200 via WS-FX-PROVIDER-NAME*
+       *                                                               *
+       * Used by: NET750, PMTFX, PMTCANON                              *
+       *----------------------------------------------------------------*
+@@ -32,7 +32,7 @@
+       *----------------------------------------------------------------*
+       * WS-FX-RATE-RESPONSE                                           *
+       * Populated by PMTFX.cbl — called dynamically from NET750       *
+-      * paragraph 4200 via WS-MAP-PROGRAM                             *
++      * paragraph 4200 via WS-FX-PROVIDER-NAME                        *
+       *----------------------------------------------------------------*
+        01 WS-FX-RATE-RESPONSE.
+       *----------------------------------------------------------------*
+@@ -123,3 +123,13 @@
+            05 WS-FX-PRE-CONV-AMOUNT         PIC 9(13)V99 COMP-3.
+            05 WS-FX-POST-CONV-AMOUNT        PIC 9(13)V99 COMP-3.
+            05 WS-FX-RATE-APPLIED            PIC 9(10)V99999999 COMP-3.
++      *----------------------------------------------------------------*
++      * WS-FX-PROVIDER-NAME                                           *
++      * Load module name of the FX rate provider called by NET750     *
++      * paragraph 4200. Change the VALUE (or MOVE a name at run time) *
++      * to substitute a provider. Blank falls back to the default.    *
++      * A provider reports failure through FX-RATE-NOT-FOUND or a     *
++      * non-zero WS-FX-RESPONSE-RC (4, 8 or 12).                      *
++      *----------------------------------------------------------------*
++       01 WS-FX-PROVIDER-NAME              PIC X(8)  VALUE 'PMTFX   '.
++       01 WS-FX-PROVIDER-DEFAULT           PIC X(8)  VALUE 'PMTFX   '.
+diff -ruN a/src/cobol/programs/NET750.cbl b/src/cobol/programs/NET750.cbl
+--- a/src/cobol/programs/NET750.cbl	2026-11-30 17:28:14.352853566 +0000
++++ b/src/cobol/programs/NET750.cbl	2026-11-30 17:28:14.357891923 +0000
+@@ -5500,35 +5500,67 @@
+       * 
+       * ───────────────────────────────────────────────────────────────
+       *  4200-INVOKE-FX-CONVERSION
+-      *  FX conversion via dynamic CALL to PMTFX. Program name
+-      *  held in WS-MAP-PROGRAM (MAPNAMES copybook).
++      *  FX conversion via dynamic CALL to the configured provider
++      *  WS-FX-PROVIDER-NAME (FXRATES copybook), default PMTFX.
+       * ───────────────────────────────────────────────────────────────
+        4200-INVOKE-FX-CONVERSION.
+            IF PMT-INSTD-CCY = PMT-STTLM-CCY
+                NEXT SENTENCE
+            ELSE
+       *  FX rate lookup - provider program name is held in
+-      *  WS-MAP-PROGRAM to allow substitution of rate providers
+-      *  (Reuters/Bloomberg).
+-               MOVE 'PMTFX   ' TO WS-MAP-PROGRAM
++      *  WS-FX-PROVIDER-NAME to allow substitution of rate providers
++      *  (Reuters/Bloomberg). Blank name falls back to the default.
++               IF WS-FX-PROVIDER-NAME = SPACES
++                   MOVE WS-FX-PROVIDER-DEFAULT TO WS-FX-PROVIDER-NAME
++               END-IF
+                MOVE PMT-INSTD-CCY   TO WS-FX-FROM-CURRENCY
+                MOVE PMT-STTLM-CCY   TO WS-FX-TO-CURRENCY
+                MOVE WS-PAYMENT-DATE TO WS-FX-RATE-DATE
+                SET  FX-RATE-SPOT    TO TRUE
+                MOVE PMT-INSTD-AMT   TO WS-FX-AMOUNT-IN
+-               CALL WS-MAP-PROGRAM
++      *  Preset success. A provider reports failure by setting
++      *  FX-RATE-NOT-FOUND or a non-zero WS-FX-RESPONSE-RC.
++               SET  FX-RATE-FOUND   TO TRUE
++               SET  FX-RESPONSE-OK  TO TRUE
++               CALL WS-FX-PROVIDER-NAME
+                    ON EXCEPTION
+                        MOVE 'EPGMPGNF' TO WS-ERROR-CODE
+                        MOVE RC-FATAL   TO WS-RETURN-CODE
+                        PERFORM 9500-DB2-FATAL-ERROR
+                            THRU 9500-DB2-FATAL-ERROR-EXIT
+                END-CALL
+-               IF FX-RATE-STALE
+-                   PERFORM 9700-FX-STALE-RATE-HANDLER
+-                       THRU 9700-FX-STALE-RATE-HANDLER-EXIT
++      *  Rate not found or non-zero response code: soft error. Log it
++      *  and leave PMT-STTLM-AMT and PMT-FX-RATE untouched.
++               IF FX-RATE-NOT-FOUND OR NOT FX-RESPONSE-OK
++                   IF FX-RATE-NOT-FOUND
++                       MOVE 'EFXRNF01' TO WS-ERROR-CODE
++                       MOVE SPACES TO WS-ERROR-MSG-TEXT
++                       STRING
++                           'FX RATE NOT FOUND PROVIDER='
++                           WS-FX-PROVIDER-NAME
++                           DELIMITED SIZE
++                           INTO WS-ERROR-MSG-TEXT
++                   ELSE
++                       MOVE 'EFXRRC01' TO WS-ERROR-CODE
++                       MOVE SPACES TO WS-ERROR-MSG-TEXT
++                       STRING
++                           'FX PROVIDER NON-ZERO RC PROVIDER='
++                           WS-FX-PROVIDER-NAME
++                           DELIMITED SIZE
++                           INTO WS-ERROR-MSG-TEXT
++                   END-IF
++                   SET PMT-STATUS-FAILED TO TRUE
++                   MOVE RC-ERROR TO WS-RETURN-CODE
++                   PERFORM 9100-LOG-PAYMENT-ERROR
++                       THRU 9100-LOG-PAYMENT-ERROR-EXIT
++               ELSE
++                   IF FX-RATE-STALE
++                       PERFORM 9700-FX-STALE-RATE-HANDLER
++                           THRU 9700-FX-STALE-RATE-HANDLER-EXIT
++                   END-IF
++                   MOVE WS-FX-AMOUNT-OUT TO PMT-STTLM-AMT
++                   MOVE WS-FX-MID-RATE   TO PMT-FX-RATE
+                END-IF
+-               MOVE WS-FX-AMOUNT-OUT TO PMT-STTLM-AMT
+-               MOVE WS-FX-MID-RATE   TO PMT-FX-RATE
+            END-IF.
+        4200-INVOKE-FX-CONVERSION-EXIT. EXIT.
+ 
