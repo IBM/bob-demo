@@ -1,0 +1,8007 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PMTVALUK.
+       AUTHOR. ACME GLOBAL PAYMENTS DEVELOPMENT.
+       DATE-WRITTEN. 15 MARCH 1998.
+      * ═══════════════════════════════════════════════════════════════
+      *  PMTVALUK - UK SWIFT MT103 inbound validation - ATTRBYTE + WAKEDT
+      *  
+      *  CALLED BY: NET750 (CICS LINK)
+      *  CALLS:     PMTUTILS
+      *  
+      *  DB2 TABLES: SMISDBA.WAKEDTL, SMISDBA.COUNTRY_RULES, SMISDBA.REFE
+      * ═══════════════════════════════════════════════════════════════
+       ENVIRONMENT DIVISION.
+       CONFIGURATION SECTION.
+       SOURCE-COMPUTER. IBM-370.
+       OBJECT-COMPUTER. IBM-370.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+      * ───────────────────────────────────────────────────────────────
+      *  PMTVALUK WORKING STORAGE
+      * ───────────────────────────────────────────────────────────────
+       01  WS-PROGRAM-ID     PIC X(8) VALUE 'PMTVALUK'.
+       01  WS-RETURN-CODE     PIC S9(4) COMP VALUE ZEROS.
+           88  RC-SUCCESS     VALUE 0.
+           88  RC-WARNING     VALUE 4.
+           88  RC-ERROR       VALUE 8.
+           88  RC-FATAL       VALUE 12.
+       01  WS-ERROR-CODE      PIC X(8) VALUE SPACES.
+       01  WS-ERROR-MSG       PIC X(256) VALUE SPACES.
+       01  WS-CICS-RESP       PIC S9(8) COMP VALUE ZEROS.
+       01  WS-CICS-RESP2      PIC S9(8) COMP VALUE ZEROS.
+           88  CICS-RESP-NORMAL   VALUE 0.
+       01  WS-SQLCODE-SAVE    PIC S9(9) COMP VALUE ZEROS.
+       01  WS-DB2-NOT-FOUND   PIC X VALUE 'N'.
+       01  WS-ABEND-RESP      PIC S9(8) COMP VALUE ZEROS.
+       01  WS-COUNTRY-CODE    PIC X(2) VALUE SPACES.
+       01  WS-PMT-TYPE-CODE   PIC X(10) VALUE SPACES.
+       01  WS-ACTIVE-MAP-COUNT PIC S9(9) COMP VALUE ZEROS.
+       COPY CANONPMT.
+       COPY ERRCODES.
+       COPY COUNTRYC.
+       COPY DBATBLS.
+       LINKAGE SECTION.
+       01  LS-COMMAREA.
+           05  LS-PMT-REF     PIC X(35).
+           05  LS-COUNTRY     PIC X(2).
+           05  LS-PMT-TYPE    PIC X(10).
+           05  LS-RETURN-CODE PIC S9(4) COMP.
+           05  LS-ERROR-CODE  PIC X(8).
+           05  LS-STATUS      PIC X(4).
+           05  LS-FILLER      PIC X(452).
+
+       PROCEDURE DIVISION USING LS-COMMAREA.
+      * ═══════════════════════════════════════════════════════════════
+      *  PROCEDURE DIVISION - PMTVALUK
+      * ═══════════════════════════════════════════════════════════════
+      * ───────────────────────────────────────────────────────────────
+      *  0000-MAIN
+      *  UK validation entry
+      * ───────────────────────────────────────────────────────────────
+       0000-MAIN.
+           COPY ATTRBYTE.
+      * ATTRBYTE included here - one of two programs with ATTRBYTE+WAKEDTL
+           PERFORM 1000-VALIDATE-BIC   THRU 1000-VALIDATE-BIC-EXIT
+           PERFORM 2000-VALIDATE-AMOUNT THRU 2000-VALIDATE-AMOUNT-EXIT
+           PERFORM 3000-UPDATE-WAKEDTL  THRU 3000-UPDATE-WAKEDTL-EXIT
+           MOVE WS-RETURN-CODE TO LS-RETURN-CODE.
+       0000-MAIN-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  1000-VALIDATE-BIC
+      *  Validate creditor BIC against REFERENCE_DATA
+      * ───────────────────────────────────────────────────────────────
+       1000-VALIDATE-BIC.
+           EXEC SQL
+               SELECT REF_VALUE INTO :WS-ERROR-MSG
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE REF_TYPE = 'BIC'
+               AND REF_CODE = :PMT-CDT-BIC
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+           EVALUATE SQLCODE
+               WHEN 0    CONTINUE
+               WHEN 100  MOVE 'EVALBIC2' TO WS-ERROR-CODE
+               WHEN OTHER PERFORM 9900-DB2-ERROR
+                         THRU 9900-DB2-ERROR-EXIT
+           END-EVALUATE
+       1000-VALIDATE-BIC-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  2000-VALIDATE-AMOUNT
+      *  Validate amount against UK country rules
+      * ───────────────────────────────────────────────────────────────
+       2000-VALIDATE-AMOUNT.
+           EXEC SQL
+               SELECT MIN_AMOUNT, MAX_AMOUNT
+               INTO :WS-MIN-AMOUNT, :WS-MAX-AMOUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = 'GB'
+               AND RULE_TYPE = 'AMOUNT_LIMIT'
+               AND ACTIVE_FLAG = 'Y'
+               FETCH FIRST 1 ROW ONLY
+           END-EXEC
+           EVALUATE SQLCODE
+               WHEN 0    CONTINUE
+               WHEN 100  CONTINUE
+               WHEN OTHER PERFORM 9900-DB2-ERROR
+                         THRU 9900-DB2-ERROR-EXIT
+           END-EVALUATE
+       2000-VALIDATE-AMOUNT-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  3000-UPDATE-WAKEDTL
+      *  UPDATE SMISDBA.WAKEDTL - trap T-06 (WAKEDTL + ATTRBYTE in same 
+      * ───────────────────────────────────────────────────────────────
+       3000-UPDATE-WAKEDTL.
+      *!STRIP TRAP T-06: This program uses BOTH SMISDBA.WAKEDTL AND ATTRBYTE
+           EXEC SQL
+               UPDATE SMISDBA.WAKEDTL
+               SET STATUS_CODE = 'VGBP'
+                  ,UPDATED_TS  = CURRENT TIMESTAMP
+                  ,UPDATED_BY  = 'PMTVALUK'
+               WHERE PAYMENT_REF = :PMT-MSG-ID
+           END-EXEC
+           EVALUATE SQLCODE
+               WHEN 0    CONTINUE
+               WHEN OTHER PERFORM 9900-DB2-ERROR
+                         THRU 9900-DB2-ERROR-EXIT
+           END-EVALUATE
+       3000-UPDATE-WAKEDTL-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  9800-CICS-ERROR
+      *  CICS error handler
+      * ───────────────────────────────────────────────────────────────
+       9800-CICS-ERROR.
+           EXEC CICS ABEND ABCODE('HPMT')
+               RESP(WS-CICS-RESP) RESP2(WS-CICS-RESP2) END-EXEC.
+       9800-CICS-ERROR-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  9900-DB2-ERROR
+      *  DB2 error handler
+      * ───────────────────────────────────────────────────────────────
+       9900-DB2-ERROR.
+           EXEC CICS ABEND ABCODE('HCAN')
+               RESP(WS-CICS-RESP) RESP2(WS-CICS-RESP2) END-EXEC.
+       9900-DB2-ERROR-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10000-VALIDATE-GB-STEP0000
+      *  Generated processing step 0 for GB
+      * ───────────────────────────────────────────────────────────────
+       10000-VALIDATE-GB-STEP0000.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10000-VALIDATE-GB-STEP0000-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10010-PROCESS-DE-STEP0001
+      *  Generated processing step 1 for DE
+      * ───────────────────────────────────────────────────────────────
+       10010-PROCESS-DE-STEP0001.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10010-PROCESS-DE-STEP0001-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10020-CHECK-US-STEP0002
+      *  Generated processing step 2 for US
+      * ───────────────────────────────────────────────────────────────
+       10020-CHECK-US-STEP0002.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10020-CHECK-US-STEP0002-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10030-ENRICH-SG-STEP0003
+      *  Generated processing step 3 for SG
+      * ───────────────────────────────────────────────────────────────
+       10030-ENRICH-SG-STEP0003.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10030-ENRICH-SG-STEP0003-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10040-ROUTE-HK-STEP0004
+      *  Generated processing step 4 for HK
+      * ───────────────────────────────────────────────────────────────
+       10040-ROUTE-HK-STEP0004.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10040-ROUTE-HK-STEP0004-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10050-FORMAT-AU-STEP0005
+      *  Generated processing step 5 for AU
+      * ───────────────────────────────────────────────────────────────
+       10050-FORMAT-AU-STEP0005.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10050-FORMAT-AU-STEP0005-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10060-AUDIT-FR-STEP0006
+      *  Generated processing step 6 for FR
+      * ───────────────────────────────────────────────────────────────
+       10060-AUDIT-FR-STEP0006.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10060-AUDIT-FR-STEP0006-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10070-LOG-JP-STEP0007
+      *  Generated processing step 7 for JP
+      * ───────────────────────────────────────────────────────────────
+       10070-LOG-JP-STEP0007.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10070-LOG-JP-STEP0007-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10080-VALIDATE-GB-STEP0008
+      *  Generated processing step 8 for GB
+      * ───────────────────────────────────────────────────────────────
+       10080-VALIDATE-GB-STEP0008.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10080-VALIDATE-GB-STEP0008-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10090-PROCESS-DE-STEP0009
+      *  Generated processing step 9 for DE
+      * ───────────────────────────────────────────────────────────────
+       10090-PROCESS-DE-STEP0009.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10090-PROCESS-DE-STEP0009-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10100-CHECK-US-STEP0010
+      *  Generated processing step 10 for US
+      * ───────────────────────────────────────────────────────────────
+       10100-CHECK-US-STEP0010.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10100-CHECK-US-STEP0010-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10110-ENRICH-SG-STEP0011
+      *  Generated processing step 11 for SG
+      * ───────────────────────────────────────────────────────────────
+       10110-ENRICH-SG-STEP0011.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10110-ENRICH-SG-STEP0011-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10120-ROUTE-HK-STEP0012
+      *  Generated processing step 12 for HK
+      * ───────────────────────────────────────────────────────────────
+       10120-ROUTE-HK-STEP0012.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10120-ROUTE-HK-STEP0012-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10130-FORMAT-AU-STEP0013
+      *  Generated processing step 13 for AU
+      * ───────────────────────────────────────────────────────────────
+       10130-FORMAT-AU-STEP0013.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10130-FORMAT-AU-STEP0013-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10140-AUDIT-FR-STEP0014
+      *  Generated processing step 14 for FR
+      * ───────────────────────────────────────────────────────────────
+       10140-AUDIT-FR-STEP0014.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10140-AUDIT-FR-STEP0014-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10150-LOG-JP-STEP0015
+      *  Generated processing step 15 for JP
+      * ───────────────────────────────────────────────────────────────
+       10150-LOG-JP-STEP0015.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10150-LOG-JP-STEP0015-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10160-VALIDATE-GB-STEP0016
+      *  Generated processing step 16 for GB
+      * ───────────────────────────────────────────────────────────────
+       10160-VALIDATE-GB-STEP0016.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10160-VALIDATE-GB-STEP0016-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10170-PROCESS-DE-STEP0017
+      *  Generated processing step 17 for DE
+      * ───────────────────────────────────────────────────────────────
+       10170-PROCESS-DE-STEP0017.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10170-PROCESS-DE-STEP0017-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10180-CHECK-US-STEP0018
+      *  Generated processing step 18 for US
+      * ───────────────────────────────────────────────────────────────
+       10180-CHECK-US-STEP0018.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10180-CHECK-US-STEP0018-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10190-ENRICH-SG-STEP0019
+      *  Generated processing step 19 for SG
+      * ───────────────────────────────────────────────────────────────
+       10190-ENRICH-SG-STEP0019.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10190-ENRICH-SG-STEP0019-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10200-ROUTE-HK-STEP0020
+      *  Generated processing step 20 for HK
+      * ───────────────────────────────────────────────────────────────
+       10200-ROUTE-HK-STEP0020.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10200-ROUTE-HK-STEP0020-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10210-FORMAT-AU-STEP0021
+      *  Generated processing step 21 for AU
+      * ───────────────────────────────────────────────────────────────
+       10210-FORMAT-AU-STEP0021.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10210-FORMAT-AU-STEP0021-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10220-AUDIT-FR-STEP0022
+      *  Generated processing step 22 for FR
+      * ───────────────────────────────────────────────────────────────
+       10220-AUDIT-FR-STEP0022.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10220-AUDIT-FR-STEP0022-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10230-LOG-JP-STEP0023
+      *  Generated processing step 23 for JP
+      * ───────────────────────────────────────────────────────────────
+       10230-LOG-JP-STEP0023.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10230-LOG-JP-STEP0023-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10240-VALIDATE-GB-STEP0024
+      *  Generated processing step 24 for GB
+      * ───────────────────────────────────────────────────────────────
+       10240-VALIDATE-GB-STEP0024.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10240-VALIDATE-GB-STEP0024-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10250-PROCESS-DE-STEP0025
+      *  Generated processing step 25 for DE
+      * ───────────────────────────────────────────────────────────────
+       10250-PROCESS-DE-STEP0025.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10250-PROCESS-DE-STEP0025-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10260-CHECK-US-STEP0026
+      *  Generated processing step 26 for US
+      * ───────────────────────────────────────────────────────────────
+       10260-CHECK-US-STEP0026.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10260-CHECK-US-STEP0026-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10270-ENRICH-SG-STEP0027
+      *  Generated processing step 27 for SG
+      * ───────────────────────────────────────────────────────────────
+       10270-ENRICH-SG-STEP0027.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10270-ENRICH-SG-STEP0027-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10280-ROUTE-HK-STEP0028
+      *  Generated processing step 28 for HK
+      * ───────────────────────────────────────────────────────────────
+       10280-ROUTE-HK-STEP0028.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10280-ROUTE-HK-STEP0028-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10290-FORMAT-AU-STEP0029
+      *  Generated processing step 29 for AU
+      * ───────────────────────────────────────────────────────────────
+       10290-FORMAT-AU-STEP0029.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10290-FORMAT-AU-STEP0029-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10300-AUDIT-FR-STEP0030
+      *  Generated processing step 30 for FR
+      * ───────────────────────────────────────────────────────────────
+       10300-AUDIT-FR-STEP0030.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10300-AUDIT-FR-STEP0030-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10310-LOG-JP-STEP0031
+      *  Generated processing step 31 for JP
+      * ───────────────────────────────────────────────────────────────
+       10310-LOG-JP-STEP0031.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10310-LOG-JP-STEP0031-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10320-VALIDATE-GB-STEP0032
+      *  Generated processing step 32 for GB
+      * ───────────────────────────────────────────────────────────────
+       10320-VALIDATE-GB-STEP0032.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10320-VALIDATE-GB-STEP0032-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10330-PROCESS-DE-STEP0033
+      *  Generated processing step 33 for DE
+      * ───────────────────────────────────────────────────────────────
+       10330-PROCESS-DE-STEP0033.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10330-PROCESS-DE-STEP0033-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10340-CHECK-US-STEP0034
+      *  Generated processing step 34 for US
+      * ───────────────────────────────────────────────────────────────
+       10340-CHECK-US-STEP0034.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10340-CHECK-US-STEP0034-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10350-ENRICH-SG-STEP0035
+      *  Generated processing step 35 for SG
+      * ───────────────────────────────────────────────────────────────
+       10350-ENRICH-SG-STEP0035.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10350-ENRICH-SG-STEP0035-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10360-ROUTE-HK-STEP0036
+      *  Generated processing step 36 for HK
+      * ───────────────────────────────────────────────────────────────
+       10360-ROUTE-HK-STEP0036.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10360-ROUTE-HK-STEP0036-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10370-FORMAT-AU-STEP0037
+      *  Generated processing step 37 for AU
+      * ───────────────────────────────────────────────────────────────
+       10370-FORMAT-AU-STEP0037.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10370-FORMAT-AU-STEP0037-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10380-AUDIT-FR-STEP0038
+      *  Generated processing step 38 for FR
+      * ───────────────────────────────────────────────────────────────
+       10380-AUDIT-FR-STEP0038.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10380-AUDIT-FR-STEP0038-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10390-LOG-JP-STEP0039
+      *  Generated processing step 39 for JP
+      * ───────────────────────────────────────────────────────────────
+       10390-LOG-JP-STEP0039.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10390-LOG-JP-STEP0039-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10400-VALIDATE-GB-STEP0040
+      *  Generated processing step 40 for GB
+      * ───────────────────────────────────────────────────────────────
+       10400-VALIDATE-GB-STEP0040.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10400-VALIDATE-GB-STEP0040-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10410-PROCESS-DE-STEP0041
+      *  Generated processing step 41 for DE
+      * ───────────────────────────────────────────────────────────────
+       10410-PROCESS-DE-STEP0041.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10410-PROCESS-DE-STEP0041-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10420-CHECK-US-STEP0042
+      *  Generated processing step 42 for US
+      * ───────────────────────────────────────────────────────────────
+       10420-CHECK-US-STEP0042.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10420-CHECK-US-STEP0042-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10430-ENRICH-SG-STEP0043
+      *  Generated processing step 43 for SG
+      * ───────────────────────────────────────────────────────────────
+       10430-ENRICH-SG-STEP0043.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10430-ENRICH-SG-STEP0043-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10440-ROUTE-HK-STEP0044
+      *  Generated processing step 44 for HK
+      * ───────────────────────────────────────────────────────────────
+       10440-ROUTE-HK-STEP0044.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10440-ROUTE-HK-STEP0044-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10450-FORMAT-AU-STEP0045
+      *  Generated processing step 45 for AU
+      * ───────────────────────────────────────────────────────────────
+       10450-FORMAT-AU-STEP0045.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10450-FORMAT-AU-STEP0045-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10460-AUDIT-FR-STEP0046
+      *  Generated processing step 46 for FR
+      * ───────────────────────────────────────────────────────────────
+       10460-AUDIT-FR-STEP0046.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10460-AUDIT-FR-STEP0046-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10470-LOG-JP-STEP0047
+      *  Generated processing step 47 for JP
+      * ───────────────────────────────────────────────────────────────
+       10470-LOG-JP-STEP0047.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10470-LOG-JP-STEP0047-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10480-VALIDATE-GB-STEP0048
+      *  Generated processing step 48 for GB
+      * ───────────────────────────────────────────────────────────────
+       10480-VALIDATE-GB-STEP0048.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10480-VALIDATE-GB-STEP0048-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10490-PROCESS-DE-STEP0049
+      *  Generated processing step 49 for DE
+      * ───────────────────────────────────────────────────────────────
+       10490-PROCESS-DE-STEP0049.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10490-PROCESS-DE-STEP0049-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10500-CHECK-US-STEP0050
+      *  Generated processing step 50 for US
+      * ───────────────────────────────────────────────────────────────
+       10500-CHECK-US-STEP0050.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10500-CHECK-US-STEP0050-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10510-ENRICH-SG-STEP0051
+      *  Generated processing step 51 for SG
+      * ───────────────────────────────────────────────────────────────
+       10510-ENRICH-SG-STEP0051.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10510-ENRICH-SG-STEP0051-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10520-ROUTE-HK-STEP0052
+      *  Generated processing step 52 for HK
+      * ───────────────────────────────────────────────────────────────
+       10520-ROUTE-HK-STEP0052.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10520-ROUTE-HK-STEP0052-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10530-FORMAT-AU-STEP0053
+      *  Generated processing step 53 for AU
+      * ───────────────────────────────────────────────────────────────
+       10530-FORMAT-AU-STEP0053.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10530-FORMAT-AU-STEP0053-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10540-AUDIT-FR-STEP0054
+      *  Generated processing step 54 for FR
+      * ───────────────────────────────────────────────────────────────
+       10540-AUDIT-FR-STEP0054.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10540-AUDIT-FR-STEP0054-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10550-LOG-JP-STEP0055
+      *  Generated processing step 55 for JP
+      * ───────────────────────────────────────────────────────────────
+       10550-LOG-JP-STEP0055.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10550-LOG-JP-STEP0055-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10560-VALIDATE-GB-STEP0056
+      *  Generated processing step 56 for GB
+      * ───────────────────────────────────────────────────────────────
+       10560-VALIDATE-GB-STEP0056.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10560-VALIDATE-GB-STEP0056-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10570-PROCESS-DE-STEP0057
+      *  Generated processing step 57 for DE
+      * ───────────────────────────────────────────────────────────────
+       10570-PROCESS-DE-STEP0057.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10570-PROCESS-DE-STEP0057-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10580-CHECK-US-STEP0058
+      *  Generated processing step 58 for US
+      * ───────────────────────────────────────────────────────────────
+       10580-CHECK-US-STEP0058.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10580-CHECK-US-STEP0058-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10590-ENRICH-SG-STEP0059
+      *  Generated processing step 59 for SG
+      * ───────────────────────────────────────────────────────────────
+       10590-ENRICH-SG-STEP0059.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10590-ENRICH-SG-STEP0059-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10600-ROUTE-HK-STEP0060
+      *  Generated processing step 60 for HK
+      * ───────────────────────────────────────────────────────────────
+       10600-ROUTE-HK-STEP0060.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10600-ROUTE-HK-STEP0060-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10610-FORMAT-AU-STEP0061
+      *  Generated processing step 61 for AU
+      * ───────────────────────────────────────────────────────────────
+       10610-FORMAT-AU-STEP0061.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10610-FORMAT-AU-STEP0061-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10620-AUDIT-FR-STEP0062
+      *  Generated processing step 62 for FR
+      * ───────────────────────────────────────────────────────────────
+       10620-AUDIT-FR-STEP0062.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10620-AUDIT-FR-STEP0062-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10630-LOG-JP-STEP0063
+      *  Generated processing step 63 for JP
+      * ───────────────────────────────────────────────────────────────
+       10630-LOG-JP-STEP0063.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10630-LOG-JP-STEP0063-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10640-VALIDATE-GB-STEP0064
+      *  Generated processing step 64 for GB
+      * ───────────────────────────────────────────────────────────────
+       10640-VALIDATE-GB-STEP0064.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10640-VALIDATE-GB-STEP0064-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10650-PROCESS-DE-STEP0065
+      *  Generated processing step 65 for DE
+      * ───────────────────────────────────────────────────────────────
+       10650-PROCESS-DE-STEP0065.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10650-PROCESS-DE-STEP0065-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10660-CHECK-US-STEP0066
+      *  Generated processing step 66 for US
+      * ───────────────────────────────────────────────────────────────
+       10660-CHECK-US-STEP0066.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10660-CHECK-US-STEP0066-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10670-ENRICH-SG-STEP0067
+      *  Generated processing step 67 for SG
+      * ───────────────────────────────────────────────────────────────
+       10670-ENRICH-SG-STEP0067.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10670-ENRICH-SG-STEP0067-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10680-ROUTE-HK-STEP0068
+      *  Generated processing step 68 for HK
+      * ───────────────────────────────────────────────────────────────
+       10680-ROUTE-HK-STEP0068.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10680-ROUTE-HK-STEP0068-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10690-FORMAT-AU-STEP0069
+      *  Generated processing step 69 for AU
+      * ───────────────────────────────────────────────────────────────
+       10690-FORMAT-AU-STEP0069.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10690-FORMAT-AU-STEP0069-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10700-AUDIT-FR-STEP0070
+      *  Generated processing step 70 for FR
+      * ───────────────────────────────────────────────────────────────
+       10700-AUDIT-FR-STEP0070.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10700-AUDIT-FR-STEP0070-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10710-LOG-JP-STEP0071
+      *  Generated processing step 71 for JP
+      * ───────────────────────────────────────────────────────────────
+       10710-LOG-JP-STEP0071.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10710-LOG-JP-STEP0071-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10720-VALIDATE-GB-STEP0072
+      *  Generated processing step 72 for GB
+      * ───────────────────────────────────────────────────────────────
+       10720-VALIDATE-GB-STEP0072.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10720-VALIDATE-GB-STEP0072-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10730-PROCESS-DE-STEP0073
+      *  Generated processing step 73 for DE
+      * ───────────────────────────────────────────────────────────────
+       10730-PROCESS-DE-STEP0073.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10730-PROCESS-DE-STEP0073-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10740-CHECK-US-STEP0074
+      *  Generated processing step 74 for US
+      * ───────────────────────────────────────────────────────────────
+       10740-CHECK-US-STEP0074.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10740-CHECK-US-STEP0074-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10750-ENRICH-SG-STEP0075
+      *  Generated processing step 75 for SG
+      * ───────────────────────────────────────────────────────────────
+       10750-ENRICH-SG-STEP0075.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10750-ENRICH-SG-STEP0075-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10760-ROUTE-HK-STEP0076
+      *  Generated processing step 76 for HK
+      * ───────────────────────────────────────────────────────────────
+       10760-ROUTE-HK-STEP0076.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10760-ROUTE-HK-STEP0076-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10770-FORMAT-AU-STEP0077
+      *  Generated processing step 77 for AU
+      * ───────────────────────────────────────────────────────────────
+       10770-FORMAT-AU-STEP0077.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10770-FORMAT-AU-STEP0077-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10780-AUDIT-FR-STEP0078
+      *  Generated processing step 78 for FR
+      * ───────────────────────────────────────────────────────────────
+       10780-AUDIT-FR-STEP0078.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10780-AUDIT-FR-STEP0078-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10790-LOG-JP-STEP0079
+      *  Generated processing step 79 for JP
+      * ───────────────────────────────────────────────────────────────
+       10790-LOG-JP-STEP0079.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10790-LOG-JP-STEP0079-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10800-VALIDATE-GB-STEP0080
+      *  Generated processing step 80 for GB
+      * ───────────────────────────────────────────────────────────────
+       10800-VALIDATE-GB-STEP0080.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10800-VALIDATE-GB-STEP0080-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10810-PROCESS-DE-STEP0081
+      *  Generated processing step 81 for DE
+      * ───────────────────────────────────────────────────────────────
+       10810-PROCESS-DE-STEP0081.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10810-PROCESS-DE-STEP0081-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10820-CHECK-US-STEP0082
+      *  Generated processing step 82 for US
+      * ───────────────────────────────────────────────────────────────
+       10820-CHECK-US-STEP0082.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10820-CHECK-US-STEP0082-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10830-ENRICH-SG-STEP0083
+      *  Generated processing step 83 for SG
+      * ───────────────────────────────────────────────────────────────
+       10830-ENRICH-SG-STEP0083.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10830-ENRICH-SG-STEP0083-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10840-ROUTE-HK-STEP0084
+      *  Generated processing step 84 for HK
+      * ───────────────────────────────────────────────────────────────
+       10840-ROUTE-HK-STEP0084.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10840-ROUTE-HK-STEP0084-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10850-FORMAT-AU-STEP0085
+      *  Generated processing step 85 for AU
+      * ───────────────────────────────────────────────────────────────
+       10850-FORMAT-AU-STEP0085.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10850-FORMAT-AU-STEP0085-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10860-AUDIT-FR-STEP0086
+      *  Generated processing step 86 for FR
+      * ───────────────────────────────────────────────────────────────
+       10860-AUDIT-FR-STEP0086.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10860-AUDIT-FR-STEP0086-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10870-LOG-JP-STEP0087
+      *  Generated processing step 87 for JP
+      * ───────────────────────────────────────────────────────────────
+       10870-LOG-JP-STEP0087.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10870-LOG-JP-STEP0087-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10880-VALIDATE-GB-STEP0088
+      *  Generated processing step 88 for GB
+      * ───────────────────────────────────────────────────────────────
+       10880-VALIDATE-GB-STEP0088.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10880-VALIDATE-GB-STEP0088-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10890-PROCESS-DE-STEP0089
+      *  Generated processing step 89 for DE
+      * ───────────────────────────────────────────────────────────────
+       10890-PROCESS-DE-STEP0089.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10890-PROCESS-DE-STEP0089-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10900-CHECK-US-STEP0090
+      *  Generated processing step 90 for US
+      * ───────────────────────────────────────────────────────────────
+       10900-CHECK-US-STEP0090.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10900-CHECK-US-STEP0090-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10910-ENRICH-SG-STEP0091
+      *  Generated processing step 91 for SG
+      * ───────────────────────────────────────────────────────────────
+       10910-ENRICH-SG-STEP0091.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10910-ENRICH-SG-STEP0091-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10920-ROUTE-HK-STEP0092
+      *  Generated processing step 92 for HK
+      * ───────────────────────────────────────────────────────────────
+       10920-ROUTE-HK-STEP0092.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10920-ROUTE-HK-STEP0092-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10930-FORMAT-AU-STEP0093
+      *  Generated processing step 93 for AU
+      * ───────────────────────────────────────────────────────────────
+       10930-FORMAT-AU-STEP0093.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10930-FORMAT-AU-STEP0093-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10940-AUDIT-FR-STEP0094
+      *  Generated processing step 94 for FR
+      * ───────────────────────────────────────────────────────────────
+       10940-AUDIT-FR-STEP0094.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10940-AUDIT-FR-STEP0094-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10950-LOG-JP-STEP0095
+      *  Generated processing step 95 for JP
+      * ───────────────────────────────────────────────────────────────
+       10950-LOG-JP-STEP0095.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10950-LOG-JP-STEP0095-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10960-VALIDATE-GB-STEP0096
+      *  Generated processing step 96 for GB
+      * ───────────────────────────────────────────────────────────────
+       10960-VALIDATE-GB-STEP0096.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10960-VALIDATE-GB-STEP0096-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10970-PROCESS-DE-STEP0097
+      *  Generated processing step 97 for DE
+      * ───────────────────────────────────────────────────────────────
+       10970-PROCESS-DE-STEP0097.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10970-PROCESS-DE-STEP0097-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10980-CHECK-US-STEP0098
+      *  Generated processing step 98 for US
+      * ───────────────────────────────────────────────────────────────
+       10980-CHECK-US-STEP0098.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10980-CHECK-US-STEP0098-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  10990-ENRICH-SG-STEP0099
+      *  Generated processing step 99 for SG
+      * ───────────────────────────────────────────────────────────────
+       10990-ENRICH-SG-STEP0099.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       10990-ENRICH-SG-STEP0099-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11000-ROUTE-HK-STEP0100
+      *  Generated processing step 100 for HK
+      * ───────────────────────────────────────────────────────────────
+       11000-ROUTE-HK-STEP0100.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11000-ROUTE-HK-STEP0100-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11010-FORMAT-AU-STEP0101
+      *  Generated processing step 101 for AU
+      * ───────────────────────────────────────────────────────────────
+       11010-FORMAT-AU-STEP0101.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11010-FORMAT-AU-STEP0101-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11020-AUDIT-FR-STEP0102
+      *  Generated processing step 102 for FR
+      * ───────────────────────────────────────────────────────────────
+       11020-AUDIT-FR-STEP0102.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11020-AUDIT-FR-STEP0102-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11030-LOG-JP-STEP0103
+      *  Generated processing step 103 for JP
+      * ───────────────────────────────────────────────────────────────
+       11030-LOG-JP-STEP0103.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11030-LOG-JP-STEP0103-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11040-VALIDATE-GB-STEP0104
+      *  Generated processing step 104 for GB
+      * ───────────────────────────────────────────────────────────────
+       11040-VALIDATE-GB-STEP0104.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11040-VALIDATE-GB-STEP0104-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11050-PROCESS-DE-STEP0105
+      *  Generated processing step 105 for DE
+      * ───────────────────────────────────────────────────────────────
+       11050-PROCESS-DE-STEP0105.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11050-PROCESS-DE-STEP0105-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11060-CHECK-US-STEP0106
+      *  Generated processing step 106 for US
+      * ───────────────────────────────────────────────────────────────
+       11060-CHECK-US-STEP0106.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11060-CHECK-US-STEP0106-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11070-ENRICH-SG-STEP0107
+      *  Generated processing step 107 for SG
+      * ───────────────────────────────────────────────────────────────
+       11070-ENRICH-SG-STEP0107.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11070-ENRICH-SG-STEP0107-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11080-ROUTE-HK-STEP0108
+      *  Generated processing step 108 for HK
+      * ───────────────────────────────────────────────────────────────
+       11080-ROUTE-HK-STEP0108.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11080-ROUTE-HK-STEP0108-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11090-FORMAT-AU-STEP0109
+      *  Generated processing step 109 for AU
+      * ───────────────────────────────────────────────────────────────
+       11090-FORMAT-AU-STEP0109.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11090-FORMAT-AU-STEP0109-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11100-AUDIT-FR-STEP0110
+      *  Generated processing step 110 for FR
+      * ───────────────────────────────────────────────────────────────
+       11100-AUDIT-FR-STEP0110.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11100-AUDIT-FR-STEP0110-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11110-LOG-JP-STEP0111
+      *  Generated processing step 111 for JP
+      * ───────────────────────────────────────────────────────────────
+       11110-LOG-JP-STEP0111.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11110-LOG-JP-STEP0111-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11120-VALIDATE-GB-STEP0112
+      *  Generated processing step 112 for GB
+      * ───────────────────────────────────────────────────────────────
+       11120-VALIDATE-GB-STEP0112.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11120-VALIDATE-GB-STEP0112-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11130-PROCESS-DE-STEP0113
+      *  Generated processing step 113 for DE
+      * ───────────────────────────────────────────────────────────────
+       11130-PROCESS-DE-STEP0113.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11130-PROCESS-DE-STEP0113-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11140-CHECK-US-STEP0114
+      *  Generated processing step 114 for US
+      * ───────────────────────────────────────────────────────────────
+       11140-CHECK-US-STEP0114.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11140-CHECK-US-STEP0114-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11150-ENRICH-SG-STEP0115
+      *  Generated processing step 115 for SG
+      * ───────────────────────────────────────────────────────────────
+       11150-ENRICH-SG-STEP0115.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11150-ENRICH-SG-STEP0115-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11160-ROUTE-HK-STEP0116
+      *  Generated processing step 116 for HK
+      * ───────────────────────────────────────────────────────────────
+       11160-ROUTE-HK-STEP0116.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11160-ROUTE-HK-STEP0116-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11170-FORMAT-AU-STEP0117
+      *  Generated processing step 117 for AU
+      * ───────────────────────────────────────────────────────────────
+       11170-FORMAT-AU-STEP0117.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11170-FORMAT-AU-STEP0117-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11180-AUDIT-FR-STEP0118
+      *  Generated processing step 118 for FR
+      * ───────────────────────────────────────────────────────────────
+       11180-AUDIT-FR-STEP0118.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11180-AUDIT-FR-STEP0118-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11190-LOG-JP-STEP0119
+      *  Generated processing step 119 for JP
+      * ───────────────────────────────────────────────────────────────
+       11190-LOG-JP-STEP0119.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11190-LOG-JP-STEP0119-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11200-VALIDATE-GB-STEP0120
+      *  Generated processing step 120 for GB
+      * ───────────────────────────────────────────────────────────────
+       11200-VALIDATE-GB-STEP0120.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11200-VALIDATE-GB-STEP0120-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11210-PROCESS-DE-STEP0121
+      *  Generated processing step 121 for DE
+      * ───────────────────────────────────────────────────────────────
+       11210-PROCESS-DE-STEP0121.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11210-PROCESS-DE-STEP0121-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11220-CHECK-US-STEP0122
+      *  Generated processing step 122 for US
+      * ───────────────────────────────────────────────────────────────
+       11220-CHECK-US-STEP0122.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11220-CHECK-US-STEP0122-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11230-ENRICH-SG-STEP0123
+      *  Generated processing step 123 for SG
+      * ───────────────────────────────────────────────────────────────
+       11230-ENRICH-SG-STEP0123.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11230-ENRICH-SG-STEP0123-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11240-ROUTE-HK-STEP0124
+      *  Generated processing step 124 for HK
+      * ───────────────────────────────────────────────────────────────
+       11240-ROUTE-HK-STEP0124.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11240-ROUTE-HK-STEP0124-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11250-FORMAT-AU-STEP0125
+      *  Generated processing step 125 for AU
+      * ───────────────────────────────────────────────────────────────
+       11250-FORMAT-AU-STEP0125.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11250-FORMAT-AU-STEP0125-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11260-AUDIT-FR-STEP0126
+      *  Generated processing step 126 for FR
+      * ───────────────────────────────────────────────────────────────
+       11260-AUDIT-FR-STEP0126.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11260-AUDIT-FR-STEP0126-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11270-LOG-JP-STEP0127
+      *  Generated processing step 127 for JP
+      * ───────────────────────────────────────────────────────────────
+       11270-LOG-JP-STEP0127.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11270-LOG-JP-STEP0127-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11280-VALIDATE-GB-STEP0128
+      *  Generated processing step 128 for GB
+      * ───────────────────────────────────────────────────────────────
+       11280-VALIDATE-GB-STEP0128.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11280-VALIDATE-GB-STEP0128-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11290-PROCESS-DE-STEP0129
+      *  Generated processing step 129 for DE
+      * ───────────────────────────────────────────────────────────────
+       11290-PROCESS-DE-STEP0129.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11290-PROCESS-DE-STEP0129-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11300-CHECK-US-STEP0130
+      *  Generated processing step 130 for US
+      * ───────────────────────────────────────────────────────────────
+       11300-CHECK-US-STEP0130.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11300-CHECK-US-STEP0130-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11310-ENRICH-SG-STEP0131
+      *  Generated processing step 131 for SG
+      * ───────────────────────────────────────────────────────────────
+       11310-ENRICH-SG-STEP0131.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11310-ENRICH-SG-STEP0131-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11320-ROUTE-HK-STEP0132
+      *  Generated processing step 132 for HK
+      * ───────────────────────────────────────────────────────────────
+       11320-ROUTE-HK-STEP0132.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11320-ROUTE-HK-STEP0132-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11330-FORMAT-AU-STEP0133
+      *  Generated processing step 133 for AU
+      * ───────────────────────────────────────────────────────────────
+       11330-FORMAT-AU-STEP0133.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11330-FORMAT-AU-STEP0133-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11340-AUDIT-FR-STEP0134
+      *  Generated processing step 134 for FR
+      * ───────────────────────────────────────────────────────────────
+       11340-AUDIT-FR-STEP0134.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11340-AUDIT-FR-STEP0134-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11350-LOG-JP-STEP0135
+      *  Generated processing step 135 for JP
+      * ───────────────────────────────────────────────────────────────
+       11350-LOG-JP-STEP0135.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11350-LOG-JP-STEP0135-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11360-VALIDATE-GB-STEP0136
+      *  Generated processing step 136 for GB
+      * ───────────────────────────────────────────────────────────────
+       11360-VALIDATE-GB-STEP0136.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11360-VALIDATE-GB-STEP0136-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11370-PROCESS-DE-STEP0137
+      *  Generated processing step 137 for DE
+      * ───────────────────────────────────────────────────────────────
+       11370-PROCESS-DE-STEP0137.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11370-PROCESS-DE-STEP0137-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11380-CHECK-US-STEP0138
+      *  Generated processing step 138 for US
+      * ───────────────────────────────────────────────────────────────
+       11380-CHECK-US-STEP0138.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11380-CHECK-US-STEP0138-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11390-ENRICH-SG-STEP0139
+      *  Generated processing step 139 for SG
+      * ───────────────────────────────────────────────────────────────
+       11390-ENRICH-SG-STEP0139.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11390-ENRICH-SG-STEP0139-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11400-ROUTE-HK-STEP0140
+      *  Generated processing step 140 for HK
+      * ───────────────────────────────────────────────────────────────
+       11400-ROUTE-HK-STEP0140.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11400-ROUTE-HK-STEP0140-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11410-FORMAT-AU-STEP0141
+      *  Generated processing step 141 for AU
+      * ───────────────────────────────────────────────────────────────
+       11410-FORMAT-AU-STEP0141.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11410-FORMAT-AU-STEP0141-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11420-AUDIT-FR-STEP0142
+      *  Generated processing step 142 for FR
+      * ───────────────────────────────────────────────────────────────
+       11420-AUDIT-FR-STEP0142.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11420-AUDIT-FR-STEP0142-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11430-LOG-JP-STEP0143
+      *  Generated processing step 143 for JP
+      * ───────────────────────────────────────────────────────────────
+       11430-LOG-JP-STEP0143.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11430-LOG-JP-STEP0143-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11440-VALIDATE-GB-STEP0144
+      *  Generated processing step 144 for GB
+      * ───────────────────────────────────────────────────────────────
+       11440-VALIDATE-GB-STEP0144.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11440-VALIDATE-GB-STEP0144-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11450-PROCESS-DE-STEP0145
+      *  Generated processing step 145 for DE
+      * ───────────────────────────────────────────────────────────────
+       11450-PROCESS-DE-STEP0145.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11450-PROCESS-DE-STEP0145-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11460-CHECK-US-STEP0146
+      *  Generated processing step 146 for US
+      * ───────────────────────────────────────────────────────────────
+       11460-CHECK-US-STEP0146.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11460-CHECK-US-STEP0146-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11470-ENRICH-SG-STEP0147
+      *  Generated processing step 147 for SG
+      * ───────────────────────────────────────────────────────────────
+       11470-ENRICH-SG-STEP0147.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11470-ENRICH-SG-STEP0147-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11480-ROUTE-HK-STEP0148
+      *  Generated processing step 148 for HK
+      * ───────────────────────────────────────────────────────────────
+       11480-ROUTE-HK-STEP0148.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11480-ROUTE-HK-STEP0148-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11490-FORMAT-AU-STEP0149
+      *  Generated processing step 149 for AU
+      * ───────────────────────────────────────────────────────────────
+       11490-FORMAT-AU-STEP0149.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11490-FORMAT-AU-STEP0149-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11500-AUDIT-FR-STEP0150
+      *  Generated processing step 150 for FR
+      * ───────────────────────────────────────────────────────────────
+       11500-AUDIT-FR-STEP0150.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11500-AUDIT-FR-STEP0150-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11510-LOG-JP-STEP0151
+      *  Generated processing step 151 for JP
+      * ───────────────────────────────────────────────────────────────
+       11510-LOG-JP-STEP0151.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11510-LOG-JP-STEP0151-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11520-VALIDATE-GB-STEP0152
+      *  Generated processing step 152 for GB
+      * ───────────────────────────────────────────────────────────────
+       11520-VALIDATE-GB-STEP0152.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11520-VALIDATE-GB-STEP0152-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11530-PROCESS-DE-STEP0153
+      *  Generated processing step 153 for DE
+      * ───────────────────────────────────────────────────────────────
+       11530-PROCESS-DE-STEP0153.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11530-PROCESS-DE-STEP0153-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11540-CHECK-US-STEP0154
+      *  Generated processing step 154 for US
+      * ───────────────────────────────────────────────────────────────
+       11540-CHECK-US-STEP0154.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11540-CHECK-US-STEP0154-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11550-ENRICH-SG-STEP0155
+      *  Generated processing step 155 for SG
+      * ───────────────────────────────────────────────────────────────
+       11550-ENRICH-SG-STEP0155.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11550-ENRICH-SG-STEP0155-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11560-ROUTE-HK-STEP0156
+      *  Generated processing step 156 for HK
+      * ───────────────────────────────────────────────────────────────
+       11560-ROUTE-HK-STEP0156.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11560-ROUTE-HK-STEP0156-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11570-FORMAT-AU-STEP0157
+      *  Generated processing step 157 for AU
+      * ───────────────────────────────────────────────────────────────
+       11570-FORMAT-AU-STEP0157.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11570-FORMAT-AU-STEP0157-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11580-AUDIT-FR-STEP0158
+      *  Generated processing step 158 for FR
+      * ───────────────────────────────────────────────────────────────
+       11580-AUDIT-FR-STEP0158.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11580-AUDIT-FR-STEP0158-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11590-LOG-JP-STEP0159
+      *  Generated processing step 159 for JP
+      * ───────────────────────────────────────────────────────────────
+       11590-LOG-JP-STEP0159.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11590-LOG-JP-STEP0159-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11600-VALIDATE-GB-STEP0160
+      *  Generated processing step 160 for GB
+      * ───────────────────────────────────────────────────────────────
+       11600-VALIDATE-GB-STEP0160.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11600-VALIDATE-GB-STEP0160-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11610-PROCESS-DE-STEP0161
+      *  Generated processing step 161 for DE
+      * ───────────────────────────────────────────────────────────────
+       11610-PROCESS-DE-STEP0161.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11610-PROCESS-DE-STEP0161-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11620-CHECK-US-STEP0162
+      *  Generated processing step 162 for US
+      * ───────────────────────────────────────────────────────────────
+       11620-CHECK-US-STEP0162.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11620-CHECK-US-STEP0162-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11630-ENRICH-SG-STEP0163
+      *  Generated processing step 163 for SG
+      * ───────────────────────────────────────────────────────────────
+       11630-ENRICH-SG-STEP0163.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11630-ENRICH-SG-STEP0163-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11640-ROUTE-HK-STEP0164
+      *  Generated processing step 164 for HK
+      * ───────────────────────────────────────────────────────────────
+       11640-ROUTE-HK-STEP0164.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11640-ROUTE-HK-STEP0164-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11650-FORMAT-AU-STEP0165
+      *  Generated processing step 165 for AU
+      * ───────────────────────────────────────────────────────────────
+       11650-FORMAT-AU-STEP0165.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11650-FORMAT-AU-STEP0165-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11660-AUDIT-FR-STEP0166
+      *  Generated processing step 166 for FR
+      * ───────────────────────────────────────────────────────────────
+       11660-AUDIT-FR-STEP0166.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11660-AUDIT-FR-STEP0166-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11670-LOG-JP-STEP0167
+      *  Generated processing step 167 for JP
+      * ───────────────────────────────────────────────────────────────
+       11670-LOG-JP-STEP0167.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11670-LOG-JP-STEP0167-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11680-VALIDATE-GB-STEP0168
+      *  Generated processing step 168 for GB
+      * ───────────────────────────────────────────────────────────────
+       11680-VALIDATE-GB-STEP0168.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11680-VALIDATE-GB-STEP0168-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11690-PROCESS-DE-STEP0169
+      *  Generated processing step 169 for DE
+      * ───────────────────────────────────────────────────────────────
+       11690-PROCESS-DE-STEP0169.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11690-PROCESS-DE-STEP0169-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11700-CHECK-US-STEP0170
+      *  Generated processing step 170 for US
+      * ───────────────────────────────────────────────────────────────
+       11700-CHECK-US-STEP0170.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11700-CHECK-US-STEP0170-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11710-ENRICH-SG-STEP0171
+      *  Generated processing step 171 for SG
+      * ───────────────────────────────────────────────────────────────
+       11710-ENRICH-SG-STEP0171.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11710-ENRICH-SG-STEP0171-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11720-ROUTE-HK-STEP0172
+      *  Generated processing step 172 for HK
+      * ───────────────────────────────────────────────────────────────
+       11720-ROUTE-HK-STEP0172.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11720-ROUTE-HK-STEP0172-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11730-FORMAT-AU-STEP0173
+      *  Generated processing step 173 for AU
+      * ───────────────────────────────────────────────────────────────
+       11730-FORMAT-AU-STEP0173.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11730-FORMAT-AU-STEP0173-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11740-AUDIT-FR-STEP0174
+      *  Generated processing step 174 for FR
+      * ───────────────────────────────────────────────────────────────
+       11740-AUDIT-FR-STEP0174.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11740-AUDIT-FR-STEP0174-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11750-LOG-JP-STEP0175
+      *  Generated processing step 175 for JP
+      * ───────────────────────────────────────────────────────────────
+       11750-LOG-JP-STEP0175.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11750-LOG-JP-STEP0175-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11760-VALIDATE-GB-STEP0176
+      *  Generated processing step 176 for GB
+      * ───────────────────────────────────────────────────────────────
+       11760-VALIDATE-GB-STEP0176.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11760-VALIDATE-GB-STEP0176-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11770-PROCESS-DE-STEP0177
+      *  Generated processing step 177 for DE
+      * ───────────────────────────────────────────────────────────────
+       11770-PROCESS-DE-STEP0177.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11770-PROCESS-DE-STEP0177-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11780-CHECK-US-STEP0178
+      *  Generated processing step 178 for US
+      * ───────────────────────────────────────────────────────────────
+       11780-CHECK-US-STEP0178.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11780-CHECK-US-STEP0178-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11790-ENRICH-SG-STEP0179
+      *  Generated processing step 179 for SG
+      * ───────────────────────────────────────────────────────────────
+       11790-ENRICH-SG-STEP0179.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11790-ENRICH-SG-STEP0179-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11800-ROUTE-HK-STEP0180
+      *  Generated processing step 180 for HK
+      * ───────────────────────────────────────────────────────────────
+       11800-ROUTE-HK-STEP0180.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11800-ROUTE-HK-STEP0180-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11810-FORMAT-AU-STEP0181
+      *  Generated processing step 181 for AU
+      * ───────────────────────────────────────────────────────────────
+       11810-FORMAT-AU-STEP0181.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11810-FORMAT-AU-STEP0181-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11820-AUDIT-FR-STEP0182
+      *  Generated processing step 182 for FR
+      * ───────────────────────────────────────────────────────────────
+       11820-AUDIT-FR-STEP0182.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11820-AUDIT-FR-STEP0182-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11830-LOG-JP-STEP0183
+      *  Generated processing step 183 for JP
+      * ───────────────────────────────────────────────────────────────
+       11830-LOG-JP-STEP0183.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11830-LOG-JP-STEP0183-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11840-VALIDATE-GB-STEP0184
+      *  Generated processing step 184 for GB
+      * ───────────────────────────────────────────────────────────────
+       11840-VALIDATE-GB-STEP0184.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11840-VALIDATE-GB-STEP0184-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11850-PROCESS-DE-STEP0185
+      *  Generated processing step 185 for DE
+      * ───────────────────────────────────────────────────────────────
+       11850-PROCESS-DE-STEP0185.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11850-PROCESS-DE-STEP0185-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11860-CHECK-US-STEP0186
+      *  Generated processing step 186 for US
+      * ───────────────────────────────────────────────────────────────
+       11860-CHECK-US-STEP0186.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11860-CHECK-US-STEP0186-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11870-ENRICH-SG-STEP0187
+      *  Generated processing step 187 for SG
+      * ───────────────────────────────────────────────────────────────
+       11870-ENRICH-SG-STEP0187.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11870-ENRICH-SG-STEP0187-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11880-ROUTE-HK-STEP0188
+      *  Generated processing step 188 for HK
+      * ───────────────────────────────────────────────────────────────
+       11880-ROUTE-HK-STEP0188.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11880-ROUTE-HK-STEP0188-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11890-FORMAT-AU-STEP0189
+      *  Generated processing step 189 for AU
+      * ───────────────────────────────────────────────────────────────
+       11890-FORMAT-AU-STEP0189.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11890-FORMAT-AU-STEP0189-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11900-AUDIT-FR-STEP0190
+      *  Generated processing step 190 for FR
+      * ───────────────────────────────────────────────────────────────
+       11900-AUDIT-FR-STEP0190.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11900-AUDIT-FR-STEP0190-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11910-LOG-JP-STEP0191
+      *  Generated processing step 191 for JP
+      * ───────────────────────────────────────────────────────────────
+       11910-LOG-JP-STEP0191.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11910-LOG-JP-STEP0191-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11920-VALIDATE-GB-STEP0192
+      *  Generated processing step 192 for GB
+      * ───────────────────────────────────────────────────────────────
+       11920-VALIDATE-GB-STEP0192.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11920-VALIDATE-GB-STEP0192-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11930-PROCESS-DE-STEP0193
+      *  Generated processing step 193 for DE
+      * ───────────────────────────────────────────────────────────────
+       11930-PROCESS-DE-STEP0193.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11930-PROCESS-DE-STEP0193-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11940-CHECK-US-STEP0194
+      *  Generated processing step 194 for US
+      * ───────────────────────────────────────────────────────────────
+       11940-CHECK-US-STEP0194.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11940-CHECK-US-STEP0194-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11950-ENRICH-SG-STEP0195
+      *  Generated processing step 195 for SG
+      * ───────────────────────────────────────────────────────────────
+       11950-ENRICH-SG-STEP0195.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11950-ENRICH-SG-STEP0195-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11960-ROUTE-HK-STEP0196
+      *  Generated processing step 196 for HK
+      * ───────────────────────────────────────────────────────────────
+       11960-ROUTE-HK-STEP0196.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11960-ROUTE-HK-STEP0196-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11970-FORMAT-AU-STEP0197
+      *  Generated processing step 197 for AU
+      * ───────────────────────────────────────────────────────────────
+       11970-FORMAT-AU-STEP0197.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11970-FORMAT-AU-STEP0197-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11980-AUDIT-FR-STEP0198
+      *  Generated processing step 198 for FR
+      * ───────────────────────────────────────────────────────────────
+       11980-AUDIT-FR-STEP0198.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11980-AUDIT-FR-STEP0198-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  11990-LOG-JP-STEP0199
+      *  Generated processing step 199 for JP
+      * ───────────────────────────────────────────────────────────────
+       11990-LOG-JP-STEP0199.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       11990-LOG-JP-STEP0199-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12000-VALIDATE-GB-STEP0200
+      *  Generated processing step 200 for GB
+      * ───────────────────────────────────────────────────────────────
+       12000-VALIDATE-GB-STEP0200.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12000-VALIDATE-GB-STEP0200-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12010-PROCESS-DE-STEP0201
+      *  Generated processing step 201 for DE
+      * ───────────────────────────────────────────────────────────────
+       12010-PROCESS-DE-STEP0201.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12010-PROCESS-DE-STEP0201-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12020-CHECK-US-STEP0202
+      *  Generated processing step 202 for US
+      * ───────────────────────────────────────────────────────────────
+       12020-CHECK-US-STEP0202.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12020-CHECK-US-STEP0202-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12030-ENRICH-SG-STEP0203
+      *  Generated processing step 203 for SG
+      * ───────────────────────────────────────────────────────────────
+       12030-ENRICH-SG-STEP0203.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12030-ENRICH-SG-STEP0203-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12040-ROUTE-HK-STEP0204
+      *  Generated processing step 204 for HK
+      * ───────────────────────────────────────────────────────────────
+       12040-ROUTE-HK-STEP0204.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12040-ROUTE-HK-STEP0204-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12050-FORMAT-AU-STEP0205
+      *  Generated processing step 205 for AU
+      * ───────────────────────────────────────────────────────────────
+       12050-FORMAT-AU-STEP0205.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12050-FORMAT-AU-STEP0205-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12060-AUDIT-FR-STEP0206
+      *  Generated processing step 206 for FR
+      * ───────────────────────────────────────────────────────────────
+       12060-AUDIT-FR-STEP0206.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12060-AUDIT-FR-STEP0206-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12070-LOG-JP-STEP0207
+      *  Generated processing step 207 for JP
+      * ───────────────────────────────────────────────────────────────
+       12070-LOG-JP-STEP0207.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12070-LOG-JP-STEP0207-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12080-VALIDATE-GB-STEP0208
+      *  Generated processing step 208 for GB
+      * ───────────────────────────────────────────────────────────────
+       12080-VALIDATE-GB-STEP0208.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12080-VALIDATE-GB-STEP0208-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12090-PROCESS-DE-STEP0209
+      *  Generated processing step 209 for DE
+      * ───────────────────────────────────────────────────────────────
+       12090-PROCESS-DE-STEP0209.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12090-PROCESS-DE-STEP0209-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12100-CHECK-US-STEP0210
+      *  Generated processing step 210 for US
+      * ───────────────────────────────────────────────────────────────
+       12100-CHECK-US-STEP0210.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12100-CHECK-US-STEP0210-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12110-ENRICH-SG-STEP0211
+      *  Generated processing step 211 for SG
+      * ───────────────────────────────────────────────────────────────
+       12110-ENRICH-SG-STEP0211.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12110-ENRICH-SG-STEP0211-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12120-ROUTE-HK-STEP0212
+      *  Generated processing step 212 for HK
+      * ───────────────────────────────────────────────────────────────
+       12120-ROUTE-HK-STEP0212.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12120-ROUTE-HK-STEP0212-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12130-FORMAT-AU-STEP0213
+      *  Generated processing step 213 for AU
+      * ───────────────────────────────────────────────────────────────
+       12130-FORMAT-AU-STEP0213.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12130-FORMAT-AU-STEP0213-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12140-AUDIT-FR-STEP0214
+      *  Generated processing step 214 for FR
+      * ───────────────────────────────────────────────────────────────
+       12140-AUDIT-FR-STEP0214.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12140-AUDIT-FR-STEP0214-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12150-LOG-JP-STEP0215
+      *  Generated processing step 215 for JP
+      * ───────────────────────────────────────────────────────────────
+       12150-LOG-JP-STEP0215.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12150-LOG-JP-STEP0215-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12160-VALIDATE-GB-STEP0216
+      *  Generated processing step 216 for GB
+      * ───────────────────────────────────────────────────────────────
+       12160-VALIDATE-GB-STEP0216.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12160-VALIDATE-GB-STEP0216-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12170-PROCESS-DE-STEP0217
+      *  Generated processing step 217 for DE
+      * ───────────────────────────────────────────────────────────────
+       12170-PROCESS-DE-STEP0217.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12170-PROCESS-DE-STEP0217-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12180-CHECK-US-STEP0218
+      *  Generated processing step 218 for US
+      * ───────────────────────────────────────────────────────────────
+       12180-CHECK-US-STEP0218.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12180-CHECK-US-STEP0218-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12190-ENRICH-SG-STEP0219
+      *  Generated processing step 219 for SG
+      * ───────────────────────────────────────────────────────────────
+       12190-ENRICH-SG-STEP0219.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12190-ENRICH-SG-STEP0219-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12200-ROUTE-HK-STEP0220
+      *  Generated processing step 220 for HK
+      * ───────────────────────────────────────────────────────────────
+       12200-ROUTE-HK-STEP0220.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12200-ROUTE-HK-STEP0220-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12210-FORMAT-AU-STEP0221
+      *  Generated processing step 221 for AU
+      * ───────────────────────────────────────────────────────────────
+       12210-FORMAT-AU-STEP0221.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12210-FORMAT-AU-STEP0221-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12220-AUDIT-FR-STEP0222
+      *  Generated processing step 222 for FR
+      * ───────────────────────────────────────────────────────────────
+       12220-AUDIT-FR-STEP0222.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12220-AUDIT-FR-STEP0222-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12230-LOG-JP-STEP0223
+      *  Generated processing step 223 for JP
+      * ───────────────────────────────────────────────────────────────
+       12230-LOG-JP-STEP0223.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12230-LOG-JP-STEP0223-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12240-VALIDATE-GB-STEP0224
+      *  Generated processing step 224 for GB
+      * ───────────────────────────────────────────────────────────────
+       12240-VALIDATE-GB-STEP0224.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12240-VALIDATE-GB-STEP0224-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12250-PROCESS-DE-STEP0225
+      *  Generated processing step 225 for DE
+      * ───────────────────────────────────────────────────────────────
+       12250-PROCESS-DE-STEP0225.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12250-PROCESS-DE-STEP0225-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12260-CHECK-US-STEP0226
+      *  Generated processing step 226 for US
+      * ───────────────────────────────────────────────────────────────
+       12260-CHECK-US-STEP0226.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12260-CHECK-US-STEP0226-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12270-ENRICH-SG-STEP0227
+      *  Generated processing step 227 for SG
+      * ───────────────────────────────────────────────────────────────
+       12270-ENRICH-SG-STEP0227.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12270-ENRICH-SG-STEP0227-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12280-ROUTE-HK-STEP0228
+      *  Generated processing step 228 for HK
+      * ───────────────────────────────────────────────────────────────
+       12280-ROUTE-HK-STEP0228.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12280-ROUTE-HK-STEP0228-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12290-FORMAT-AU-STEP0229
+      *  Generated processing step 229 for AU
+      * ───────────────────────────────────────────────────────────────
+       12290-FORMAT-AU-STEP0229.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12290-FORMAT-AU-STEP0229-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12300-AUDIT-FR-STEP0230
+      *  Generated processing step 230 for FR
+      * ───────────────────────────────────────────────────────────────
+       12300-AUDIT-FR-STEP0230.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12300-AUDIT-FR-STEP0230-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12310-LOG-JP-STEP0231
+      *  Generated processing step 231 for JP
+      * ───────────────────────────────────────────────────────────────
+       12310-LOG-JP-STEP0231.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12310-LOG-JP-STEP0231-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12320-VALIDATE-GB-STEP0232
+      *  Generated processing step 232 for GB
+      * ───────────────────────────────────────────────────────────────
+       12320-VALIDATE-GB-STEP0232.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12320-VALIDATE-GB-STEP0232-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12330-PROCESS-DE-STEP0233
+      *  Generated processing step 233 for DE
+      * ───────────────────────────────────────────────────────────────
+       12330-PROCESS-DE-STEP0233.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12330-PROCESS-DE-STEP0233-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12340-CHECK-US-STEP0234
+      *  Generated processing step 234 for US
+      * ───────────────────────────────────────────────────────────────
+       12340-CHECK-US-STEP0234.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12340-CHECK-US-STEP0234-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12350-ENRICH-SG-STEP0235
+      *  Generated processing step 235 for SG
+      * ───────────────────────────────────────────────────────────────
+       12350-ENRICH-SG-STEP0235.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12350-ENRICH-SG-STEP0235-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12360-ROUTE-HK-STEP0236
+      *  Generated processing step 236 for HK
+      * ───────────────────────────────────────────────────────────────
+       12360-ROUTE-HK-STEP0236.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12360-ROUTE-HK-STEP0236-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12370-FORMAT-AU-STEP0237
+      *  Generated processing step 237 for AU
+      * ───────────────────────────────────────────────────────────────
+       12370-FORMAT-AU-STEP0237.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12370-FORMAT-AU-STEP0237-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12380-AUDIT-FR-STEP0238
+      *  Generated processing step 238 for FR
+      * ───────────────────────────────────────────────────────────────
+       12380-AUDIT-FR-STEP0238.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12380-AUDIT-FR-STEP0238-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12390-LOG-JP-STEP0239
+      *  Generated processing step 239 for JP
+      * ───────────────────────────────────────────────────────────────
+       12390-LOG-JP-STEP0239.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12390-LOG-JP-STEP0239-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12400-VALIDATE-GB-STEP0240
+      *  Generated processing step 240 for GB
+      * ───────────────────────────────────────────────────────────────
+       12400-VALIDATE-GB-STEP0240.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12400-VALIDATE-GB-STEP0240-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12410-PROCESS-DE-STEP0241
+      *  Generated processing step 241 for DE
+      * ───────────────────────────────────────────────────────────────
+       12410-PROCESS-DE-STEP0241.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12410-PROCESS-DE-STEP0241-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12420-CHECK-US-STEP0242
+      *  Generated processing step 242 for US
+      * ───────────────────────────────────────────────────────────────
+       12420-CHECK-US-STEP0242.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'US' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - CHECK for US
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12420-CHECK-US-STEP0242-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12430-ENRICH-SG-STEP0243
+      *  Generated processing step 243 for SG
+      * ───────────────────────────────────────────────────────────────
+       12430-ENRICH-SG-STEP0243.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'SG' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ENRICH for SG
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12430-ENRICH-SG-STEP0243-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12440-ROUTE-HK-STEP0244
+      *  Generated processing step 244 for HK
+      * ───────────────────────────────────────────────────────────────
+       12440-ROUTE-HK-STEP0244.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'HK' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - ROUTE for HK
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12440-ROUTE-HK-STEP0244-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12450-FORMAT-AU-STEP0245
+      *  Generated processing step 245 for AU
+      * ───────────────────────────────────────────────────────────────
+       12450-FORMAT-AU-STEP0245.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'AU' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.COUNTRY_RULES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 7 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 8 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 9 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 10 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 11 - FORMAT for AU
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12450-FORMAT-AU-STEP0245-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12460-AUDIT-FR-STEP0246
+      *  Generated processing step 246 for FR
+      * ───────────────────────────────────────────────────────────────
+       12460-AUDIT-FR-STEP0246.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'FR' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.WAKEDTL
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 5 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 6 - AUDIT for FR
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12460-AUDIT-FR-STEP0246-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12470-LOG-JP-STEP0247
+      *  Generated processing step 247 for JP
+      * ───────────────────────────────────────────────────────────────
+       12470-LOG-JP-STEP0247.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'JP' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.REFERENCE_DATA
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 4 - LOG for JP
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12470-LOG-JP-STEP0247-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12480-VALIDATE-GB-STEP0248
+      *  Generated processing step 248 for GB
+      * ───────────────────────────────────────────────────────────────
+       12480-VALIDATE-GB-STEP0248.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'GB' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.MAP_REGISTRY
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 3 - VALIDATE for GB
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12480-VALIDATE-GB-STEP0248-EXIT. EXIT.
+
+      * ───────────────────────────────────────────────────────────────
+      *  12490-PROCESS-DE-STEP0249
+      *  Generated processing step 249 for DE
+      * ───────────────────────────────────────────────────────────────
+       12490-PROCESS-DE-STEP0249.
+           MOVE SPACES TO WS-ERROR-CODE
+           MOVE 'DE' TO WS-COUNTRY-CODE
+           EXEC SQL
+               SELECT COUNT(*) INTO :WS-ACTIVE-MAP-COUNT
+               FROM SMISDBA.PAYMENT_TYPES
+               WHERE COUNTRY_CODE = :WS-COUNTRY-CODE
+               AND ACTIVE_FLAG = 'Y'
+           END-EXEC
+      *   Extended step 0 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 1 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+      *   Extended step 2 - PROCESS for DE
+           MOVE SPACES TO WS-ERROR-MSG
+           CONTINUE.
+       12490-PROCESS-DE-STEP0249-EXIT. EXIT.
+
